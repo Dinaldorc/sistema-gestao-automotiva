@@ -1,16 +1,8 @@
-import { redirect } from "next/navigation";
 import { Sidebar } from "@/components/layout/Sidebar";
-import { createClient } from "@/lib/supabase/server";
+import { exigirUsuario } from "@/lib/sessao";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
-    redirect("/login");
-  }
+  await exigirUsuario();
 
   return (
     <div className="flex min-h-screen w-full">

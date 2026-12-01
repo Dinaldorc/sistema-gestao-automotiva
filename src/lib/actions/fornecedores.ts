@@ -1,7 +1,9 @@
 "use server";
 
+import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { empresaDoUsuarioAtual } from "@/lib/actions/empresa";
+import { executar, tentar } from "@/lib/db";
 import type { TipoFornecedor } from "@/types";
 
 const TIPOS_VALIDOS: TipoFornecedor[] = ["pessoa_fisica", "revendedora"];
@@ -49,12 +51,15 @@ export async function criarFornecedor(
   const parsed = parseFornecedorForm(formData);
   if ("error" in parsed) return { error: parsed.error, success: false };
 
-  const { error } = await contexto.supabase.from("fornecedores").insert({
-    empresa_id: contexto.empresaId,
-    ...parsed.data,
-  });
+  const salvou = tentar(() =>
+    executar(
+      `insert into fornecedores (id, empresa_id, nome, tipo, documento, telefone)
+       values (:id, :empresa_id, :nome, :tipo, :documento, :telefone)`,
+      { id: randomUUID(), empresa_id: contexto.empresaId, ...parsed.data },
+    ),
+  );
 
-  if (error) {
+  if (!salvou) {
     return { error: "Não foi possível salvar o fornecedor. Tente novamente.", success: false };
   }
 
@@ -75,13 +80,19 @@ export async function atualizarFornecedor(
   const parsed = parseFornecedorForm(formData);
   if ("error" in parsed) return { error: parsed.error, success: false };
 
-  const { error } = await contexto.supabase
-    .from("fornecedores")
-    .update(parsed.data)
-    .eq("id", id)
-    .eq("empresa_id", contexto.empresaId);
+  const salvou = tentar(() =>
+    executar(
+      `update fornecedores
+       set nome = :nome,
+           tipo = :tipo,
+           documento = :documento,
+           telefone = :telefone
+       where id = :id and empresa_id = :empresa_id`,
+      { id, empresa_id: contexto.empresaId, ...parsed.data },
+    ),
+  );
 
-  if (error) {
+  if (!salvou) {
     return { error: "Não foi possível atualizar o fornecedor. Tente novamente.", success: false };
   }
 
@@ -93,13 +104,14 @@ export async function excluirFornecedor(id: string): Promise<{ error: string | n
   const contexto = await empresaDoUsuarioAtual();
   if (!contexto.ok) return { error: contexto.error };
 
-  const { error } = await contexto.supabase
-    .from("fornecedores")
-    .delete()
-    .eq("id", id)
-    .eq("empresa_id", contexto.empresaId);
+  const excluiu = tentar(() =>
+    executar("delete from fornecedores where id = :id and empresa_id = :empresaId", {
+      id,
+      empresaId: contexto.empresaId,
+    }),
+  );
 
-  if (error) {
+  if (!excluiu) {
     return { error: "Não foi possível excluir o fornecedor. Ele pode estar vinculado a veículos." };
   }
 

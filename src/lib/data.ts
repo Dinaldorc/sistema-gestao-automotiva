@@ -1,4 +1,5 @@
-import { createClient } from "@/lib/supabase/server";
+import { consultar } from "@/lib/db";
+import { exigirUsuario } from "@/lib/sessao";
 import type {
   Cliente,
   CustoVeiculo,
@@ -14,42 +15,77 @@ import type {
   Vendedor,
 } from "@/types";
 
-export async function getVeiculos(): Promise<Veiculo[]> {
-  const supabase = await createClient();
-  const { data } = await supabase
-    .from("veiculos")
-    .select(
-      "id, empresa_id, marca, modelo, ano, valor, status, combustivel, cambio, fornecedor_id, origem, custo_aquisicao, data_aquisicao, fornecedor:fornecedores(nome)",
-    )
-    .order("created_at", { ascending: false });
+// Toda leitura exige sessão e filtra pela empresa do usuário. O banco não tem
+// nenhuma proteção por trás disso: uma consulta nova precisa fazer o mesmo.
 
-  return (data ?? []).map((v) => ({
+// O SQLite ordena texto byte a byte ("Álvaro" iria depois de "Zeca").
+function porNome(a: { nome: string }, b: { nome: string }): number {
+  return a.nome.localeCompare(b.nome, "pt-BR");
+}
+
+export async function getVeiculos(): Promise<Veiculo[]> {
+  const { empresaId } = await exigirUsuario();
+  const linhas = consultar<{
+    id: string;
+    empresa_id: string;
+    marca: string;
+    modelo: string;
+    ano: number;
+    valor: number;
+    status: StatusVeiculo;
+    combustivel: string | null;
+    cambio: string | null;
+    fornecedor_id: string | null;
+    fornecedor_nome: string | null;
+    origem: OrigemVeiculo;
+    custo_aquisicao: number;
+    data_aquisicao: string | null;
+  }>(
+    `select v.id, v.empresa_id, v.marca, v.modelo, v.ano, v.valor, v.status, v.combustivel,
+            v.cambio, v.fornecedor_id, f.nome as fornecedor_nome, v.origem,
+            v.custo_aquisicao, v.data_aquisicao
+     from veiculos v
+     left join fornecedores f on f.id = v.fornecedor_id
+     where v.empresa_id = :empresaId
+     order by v.created_at desc`,
+    { empresaId },
+  );
+
+  return linhas.map((v) => ({
     id: v.id,
     empresaId: v.empresa_id,
     marca: v.marca,
     modelo: v.modelo,
     ano: v.ano,
-    valor: Number(v.valor),
-    status: v.status as StatusVeiculo,
+    valor: v.valor,
+    status: v.status,
     combustivel: v.combustivel ?? "",
     cambio: v.cambio ?? "",
-    fornecedorId: v.fornecedor_id ?? null,
-    fornecedorNome:
-      (Array.isArray(v.fornecedor) ? (v.fornecedor[0] ?? null) : v.fornecedor)?.nome ?? null,
-    origem: v.origem as OrigemVeiculo,
-    custoAquisicao: Number(v.custo_aquisicao),
-    dataAquisicao: v.data_aquisicao ?? null,
+    fornecedorId: v.fornecedor_id,
+    fornecedorNome: v.fornecedor_nome,
+    origem: v.origem,
+    custoAquisicao: v.custo_aquisicao,
+    dataAquisicao: v.data_aquisicao,
   }));
 }
 
 export async function getClientes(): Promise<Cliente[]> {
-  const supabase = await createClient();
-  const { data } = await supabase
-    .from("clientes")
-    .select("id, empresa_id, nome, telefone, documento")
-    .order("created_at", { ascending: false });
+  const { empresaId } = await exigirUsuario();
+  const linhas = consultar<{
+    id: string;
+    empresa_id: string;
+    nome: string;
+    telefone: string | null;
+    documento: string | null;
+  }>(
+    `select id, empresa_id, nome, telefone, documento
+     from clientes
+     where empresa_id = :empresaId
+     order by created_at desc`,
+    { empresaId },
+  );
 
-  return (data ?? []).map((c) => ({
+  return linhas.map((c) => ({
     id: c.id,
     empresaId: c.empresa_id,
     nome: c.nome,
@@ -59,35 +95,56 @@ export async function getClientes(): Promise<Cliente[]> {
 }
 
 export async function getFornecedores(): Promise<Fornecedor[]> {
-  const supabase = await createClient();
-  const { data } = await supabase
-    .from("fornecedores")
-    .select("id, empresa_id, nome, tipo, documento, telefone")
-    .order("nome", { ascending: true });
+  const { empresaId } = await exigirUsuario();
+  const linhas = consultar<{
+    id: string;
+    empresa_id: string;
+    nome: string;
+    tipo: TipoFornecedor;
+    documento: string | null;
+    telefone: string | null;
+  }>(
+    `select id, empresa_id, nome, tipo, documento, telefone
+     from fornecedores
+     where empresa_id = :empresaId`,
+    { empresaId },
+  );
 
-  return (data ?? []).map((f) => ({
-    id: f.id,
-    empresaId: f.empresa_id,
-    nome: f.nome,
-    tipo: f.tipo as TipoFornecedor,
-    documento: f.documento ?? "",
-    telefone: f.telefone ?? "",
-  }));
+  return linhas
+    .map((f) => ({
+      id: f.id,
+      empresaId: f.empresa_id,
+      nome: f.nome,
+      tipo: f.tipo,
+      documento: f.documento ?? "",
+      telefone: f.telefone ?? "",
+    }))
+    .sort(porNome);
 }
 
 export async function getCustosVeiculo(): Promise<CustoVeiculo[]> {
-  const supabase = await createClient();
-  const { data } = await supabase
-    .from("custos_veiculo")
-    .select("id, empresa_id, veiculo_id, descricao, valor, data")
-    .order("data", { ascending: true });
+  const { empresaId } = await exigirUsuario();
+  const linhas = consultar<{
+    id: string;
+    empresa_id: string;
+    veiculo_id: string;
+    descricao: string;
+    valor: number;
+    data: string;
+  }>(
+    `select id, empresa_id, veiculo_id, descricao, valor, data
+     from custos_veiculo
+     where empresa_id = :empresaId
+     order by data, created_at`,
+    { empresaId },
+  );
 
-  return (data ?? []).map((c) => ({
+  return linhas.map((c) => ({
     id: c.id,
     empresaId: c.empresa_id,
     veiculoId: c.veiculo_id,
     descricao: c.descricao,
-    valor: Number(c.valor),
+    valor: c.valor,
     data: c.data,
   }));
 }
@@ -107,59 +164,97 @@ export interface VendaDetalhada {
 }
 
 export async function getVendas(): Promise<VendaDetalhada[]> {
-  const supabase = await createClient();
-  const { data } = await supabase
-    .from("vendas")
-    .select(
-      "id, veiculo_id, cliente_id, vendedor_id, data, valor, lucro, status, veiculo:veiculos(marca, modelo), cliente:clientes(id, nome), vendedor:usuarios(nome)",
-    )
-    .order("data", { ascending: false });
+  const { empresaId } = await exigirUsuario();
+  const linhas = consultar<{
+    id: string;
+    veiculo_id: string;
+    cliente_id: string;
+    vendedor_id: string;
+    data: string;
+    valor: number;
+    lucro: number;
+    status: StatusVenda;
+    marca: string;
+    modelo: string;
+    cliente_nome: string;
+    vendedor_nome: string;
+  }>(
+    `select v.id, v.veiculo_id, v.cliente_id, v.vendedor_id, v.data, v.valor, v.lucro, v.status,
+            ve.marca, ve.modelo, c.nome as cliente_nome, u.nome as vendedor_nome
+     from vendas v
+     join veiculos ve on ve.id = v.veiculo_id
+     join clientes c on c.id = v.cliente_id
+     join usuarios u on u.id = v.vendedor_id
+     where v.empresa_id = :empresaId
+     order by v.data desc, v.created_at desc`,
+    { empresaId },
+  );
 
-  return (data ?? []).map((v) => ({
+  return linhas.map((v) => ({
     id: v.id,
     veiculoId: v.veiculo_id,
     clienteId: v.cliente_id,
     vendedorId: v.vendedor_id,
     data: v.data,
-    valor: Number(v.valor),
-    lucro: Number(v.lucro),
-    status: v.status as StatusVenda,
-    veiculo: Array.isArray(v.veiculo) ? (v.veiculo[0] ?? null) : v.veiculo,
-    cliente: Array.isArray(v.cliente) ? (v.cliente[0] ?? null) : v.cliente,
-    vendedor: Array.isArray(v.vendedor) ? (v.vendedor[0] ?? null) : v.vendedor,
+    valor: v.valor,
+    lucro: v.lucro,
+    status: v.status,
+    veiculo: { marca: v.marca, modelo: v.modelo },
+    cliente: { id: v.cliente_id, nome: v.cliente_nome },
+    vendedor: { nome: v.vendedor_nome },
   }));
 }
 
 export async function getVendedores(): Promise<Vendedor[]> {
-  const supabase = await createClient();
-  const { data } = await supabase
-    .from("usuarios")
-    .select("id, empresa_id, nome, papel, ativo")
-    .order("nome", { ascending: true });
+  const { empresaId } = await exigirUsuario();
+  const linhas = consultar<{
+    id: string;
+    empresa_id: string;
+    nome: string;
+    papel: PapelUsuario;
+    ativo: number;
+  }>(
+    `select id, empresa_id, nome, papel, ativo
+     from usuarios
+     where empresa_id = :empresaId`,
+    { empresaId },
+  );
 
-  return (data ?? []).map((u) => ({
-    id: u.id,
-    empresaId: u.empresa_id,
-    nome: u.nome,
-    papel: u.papel as PapelUsuario,
-    ativo: u.ativo,
-  }));
+  return linhas
+    .map((u) => ({
+      id: u.id,
+      empresaId: u.empresa_id,
+      nome: u.nome,
+      papel: u.papel,
+      ativo: u.ativo === 1,
+    }))
+    .sort(porNome);
 }
 
 export async function getParcelas(): Promise<Parcela[]> {
-  const supabase = await createClient();
-  const { data } = await supabase
-    .from("parcelas")
-    .select("id, empresa_id, venda_id, valor, vencimento, status")
-    .order("vencimento", { ascending: true });
+  const { empresaId } = await exigirUsuario();
+  const linhas = consultar<{
+    id: string;
+    empresa_id: string;
+    venda_id: string;
+    valor: number;
+    vencimento: string;
+    status: StatusParcela;
+  }>(
+    `select id, empresa_id, venda_id, valor, vencimento, status
+     from parcelas
+     where empresa_id = :empresaId
+     order by vencimento, created_at`,
+    { empresaId },
+  );
 
-  return (data ?? []).map((p) => ({
+  return linhas.map((p) => ({
     id: p.id,
     empresaId: p.empresa_id,
     vendaId: p.venda_id,
-    valor: Number(p.valor),
+    valor: p.valor,
     vencimento: p.vencimento,
-    status: p.status as StatusParcela,
+    status: p.status,
   }));
 }
 
@@ -177,29 +272,39 @@ export interface ParcelaDetalhada {
 }
 
 export async function getParcelasDetalhadas(): Promise<ParcelaDetalhada[]> {
-  const supabase = await createClient();
-  const { data } = await supabase
-    .from("parcelas")
-    .select(
-      "id, venda_id, valor, vencimento, status, venda:vendas(data, veiculo:veiculos(marca, modelo), cliente:clientes(nome))",
-    )
-    .order("vencimento", { ascending: true });
+  const { empresaId } = await exigirUsuario();
+  const linhas = consultar<{
+    id: string;
+    venda_id: string;
+    valor: number;
+    vencimento: string;
+    status: StatusParcela;
+    venda_data: string;
+    marca: string;
+    modelo: string;
+    cliente_nome: string;
+  }>(
+    `select p.id, p.venda_id, p.valor, p.vencimento, p.status,
+            v.data as venda_data, ve.marca, ve.modelo, c.nome as cliente_nome
+     from parcelas p
+     join vendas v on v.id = p.venda_id
+     join veiculos ve on ve.id = v.veiculo_id
+     join clientes c on c.id = v.cliente_id
+     where p.empresa_id = :empresaId
+     order by p.vencimento, p.created_at`,
+    { empresaId },
+  );
 
-  return (data ?? []).map((p) => {
-    const venda = Array.isArray(p.venda) ? (p.venda[0] ?? null) : p.venda;
-    return {
-      id: p.id,
-      vendaId: p.venda_id,
-      valor: Number(p.valor),
-      vencimento: p.vencimento,
-      status: p.status as StatusParcela,
-      venda: venda
-        ? {
-            data: venda.data,
-            veiculo: Array.isArray(venda.veiculo) ? (venda.veiculo[0] ?? null) : venda.veiculo,
-            cliente: Array.isArray(venda.cliente) ? (venda.cliente[0] ?? null) : venda.cliente,
-          }
-        : null,
-    };
-  });
+  return linhas.map((p) => ({
+    id: p.id,
+    vendaId: p.venda_id,
+    valor: p.valor,
+    vencimento: p.vencimento,
+    status: p.status,
+    venda: {
+      data: p.venda_data,
+      veiculo: { marca: p.marca, modelo: p.modelo },
+      cliente: { nome: p.cliente_nome },
+    },
+  }));
 }

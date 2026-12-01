@@ -1,7 +1,9 @@
 "use server";
 
+import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { empresaDoUsuarioAtual } from "@/lib/actions/empresa";
+import { executar, tentar } from "@/lib/db";
 
 export interface ClienteFormState {
   error: string | null;
@@ -42,12 +44,15 @@ export async function criarCliente(
   const parsed = parseClienteForm(formData);
   if ("error" in parsed) return { error: parsed.error, success: false };
 
-  const { error } = await contexto.supabase.from("clientes").insert({
-    empresa_id: contexto.empresaId,
-    ...parsed.data,
-  });
+  const salvou = tentar(() =>
+    executar(
+      `insert into clientes (id, empresa_id, nome, telefone, documento)
+       values (:id, :empresa_id, :nome, :telefone, :documento)`,
+      { id: randomUUID(), empresa_id: contexto.empresaId, ...parsed.data },
+    ),
+  );
 
-  if (error) {
+  if (!salvou) {
     return { error: "Não foi possível salvar o cliente. Tente novamente.", success: false };
   }
 
@@ -68,13 +73,18 @@ export async function atualizarCliente(
   const parsed = parseClienteForm(formData);
   if ("error" in parsed) return { error: parsed.error, success: false };
 
-  const { error } = await contexto.supabase
-    .from("clientes")
-    .update(parsed.data)
-    .eq("id", id)
-    .eq("empresa_id", contexto.empresaId);
+  const salvou = tentar(() =>
+    executar(
+      `update clientes
+       set nome = :nome,
+           telefone = :telefone,
+           documento = :documento
+       where id = :id and empresa_id = :empresa_id`,
+      { id, empresa_id: contexto.empresaId, ...parsed.data },
+    ),
+  );
 
-  if (error) {
+  if (!salvou) {
     return { error: "Não foi possível atualizar o cliente. Tente novamente.", success: false };
   }
 
@@ -88,13 +98,14 @@ export async function excluirCliente(id: string): Promise<{ error: string | null
   const contexto = await empresaDoUsuarioAtual();
   if (!contexto.ok) return { error: contexto.error };
 
-  const { error } = await contexto.supabase
-    .from("clientes")
-    .delete()
-    .eq("id", id)
-    .eq("empresa_id", contexto.empresaId);
+  const excluiu = tentar(() =>
+    executar("delete from clientes where id = :id and empresa_id = :empresaId", {
+      id,
+      empresaId: contexto.empresaId,
+    }),
+  );
 
-  if (error) {
+  if (!excluiu) {
     return { error: "Não foi possível excluir o cliente. Ele pode já estar vinculado a uma venda." };
   }
 

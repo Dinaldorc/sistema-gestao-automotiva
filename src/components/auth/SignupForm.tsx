@@ -1,49 +1,25 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
+import { useState, useTransition, type FormEvent } from "react";
+import { criarPrimeiraConta } from "@/lib/actions/autenticacao";
 
 export function SignupForm() {
-  const router = useRouter();
   const [nome, setNome] = useState("");
   const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
   const [erro, setErro] = useState<string | null>(null);
-  const [mensagem, setMensagem] = useState<string | null>(null);
-  const [carregando, setCarregando] = useState(false);
+  const [carregando, startTransition] = useTransition();
 
-  async function handleSubmit(event: FormEvent) {
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setErro(null);
-    setMensagem(null);
-    setCarregando(true);
+    const formData = new FormData(event.currentTarget);
 
-    const supabase = createClient();
-    const { data, error } = await supabase.auth.signUp({
-      email,
-      password: senha,
-      options: { data: { nome } },
+    // Quando dá certo, a própria action já entra e redireciona para o dashboard.
+    startTransition(async () => {
+      const result = await criarPrimeiraConta(formData);
+      if (result?.error) setErro(result.error);
     });
-
-    setCarregando(false);
-
-    if (error) {
-      setErro(
-        error.message.includes("already registered") || error.message.includes("already exists")
-          ? "Esse e-mail já tem uma conta. Faça login."
-          : "Não foi possível criar a conta. Tente novamente.",
-      );
-      return;
-    }
-
-    if (data.session) {
-      router.push("/");
-      router.refresh();
-      return;
-    }
-
-    setMensagem("Conta criada! Verifique seu e-mail para confirmar antes de entrar.");
   }
 
   return (
@@ -54,6 +30,8 @@ export function SignupForm() {
         </label>
         <input
           id="nome"
+          name="nome"
+          autoComplete="name"
           type="text"
           required
           value={nome}
@@ -69,6 +47,8 @@ export function SignupForm() {
         </label>
         <input
           id="email"
+          name="email"
+          autoComplete="username"
           type="email"
           required
           value={email}
@@ -84,6 +64,8 @@ export function SignupForm() {
         </label>
         <input
           id="senha"
+          name="senha"
+          autoComplete="new-password"
           type="password"
           required
           minLength={6}
@@ -95,7 +77,6 @@ export function SignupForm() {
       </div>
 
       {erro && <p className="text-sm text-red-400">{erro}</p>}
-      {mensagem && <p className="text-sm text-accent-2">{mensagem}</p>}
 
       <button
         type="submit"

@@ -1,7 +1,7 @@
-import Link from "next/link";
 import { Topbar } from "@/components/layout/Topbar";
 import { AtivoBadge, PapelBadge } from "@/components/ui/StatusBadge";
 import { EditarVendedorModal } from "@/components/vendedores/EditarVendedorModal";
+import { NovoVendedorModal } from "@/components/vendedores/NovoVendedorModal";
 import { getVendas, getVendedores } from "@/lib/data";
 import { getUsuarioAtual } from "@/lib/auth";
 
@@ -26,12 +26,7 @@ export default async function VendedoresPage() {
       <main className="flex-1 space-y-4 overflow-y-auto p-6">
         <div className="flex items-center justify-between">
           <p className="text-sm text-muted">{vendedores.length} pessoas com acesso ao sistema</p>
-          <Link
-            href="/cadastro"
-            className="flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-medium hover:bg-white/5"
-          >
-            Convidar vendedor
-          </Link>
+          {souAdmin && <NovoVendedorModal />}
         </div>
 
         <div className="overflow-x-auto rounded-xl border border-border bg-surface">
@@ -73,11 +68,9 @@ export default async function VendedoresPage() {
         </div>
 
         <p className="text-xs text-muted">
-          Para adicionar alguém novo, compartilhe o link{" "}
-          <Link href="/cadastro" className="text-accent hover:underline">
-            /cadastro
-          </Link>
-          . A pessoa entra automaticamente como vendedor da sua revendedora.
+          {souAdmin
+            ? "Ao cadastrar alguém, informe o e-mail e a senha à pessoa. Ela pode trocar a senha em Configurações."
+            : "Apenas administradores podem cadastrar novas pessoas."}
         </p>
       </main>
     </>

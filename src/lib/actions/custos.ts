@@ -1,7 +1,9 @@
 "use server";
 
+import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { empresaDoUsuarioAtual } from "@/lib/actions/empresa";
+import { consultarUm, emCentavos, executar, tentar } from "@/lib/db";
 
 export interface CustoFormState {
   error: string | null;
@@ -27,23 +29,28 @@ export async function adicionarCusto(
     return { error: "Data inválida.", success: false };
   }
 
-  const { data: veiculo } = await contexto.supabase
-    .from("veiculos")
-    .select("id")
-    .eq("id", veiculoId)
-    .eq("empresa_id", contexto.empresaId)
-    .maybeSingle();
+  const veiculo = consultarUm(
+    "select id from veiculos where id = :veiculoId and empresa_id = :empresaId",
+    { veiculoId, empresaId: contexto.empresaId },
+  );
   if (!veiculo) return { error: "Veículo não encontrado.", success: false };
 
-  const { error } = await contexto.supabase.from("custos_veiculo").insert({
-    empresa_id: contexto.empresaId,
-    veiculo_id: veiculoId,
-    descricao,
-    valor,
-    data,
-  });
+  const salvou = tentar(() =>
+    executar(
+      `insert into custos_veiculo (id, empresa_id, veiculo_id, descricao, valor, data)
+       values (:id, :empresaId, :veiculoId, :descricao, :valor, :data)`,
+      {
+        id: randomUUID(),
+        empresaId: contexto.empresaId,
+        veiculoId,
+        descricao,
+        valor: emCentavos(valor),
+        data,
+      },
+    ),
+  );
 
-  if (error) {
+  if (!salvou) {
     return { error: "Não foi possível salvar o custo. Tente novamente.", success: false };
   }
 
@@ -55,13 +62,14 @@ export async function excluirCusto(id: string): Promise<{ error: string | null }
   const contexto = await empresaDoUsuarioAtual();
   if (!contexto.ok) return { error: contexto.error };
 
-  const { error } = await contexto.supabase
-    .from("custos_veiculo")
-    .delete()
-    .eq("id", id)
-    .eq("empresa_id", contexto.empresaId);
+  const excluiu = tentar(() =>
+    executar("delete from custos_veiculo where id = :id and empresa_id = :empresaId", {
+      id,
+      empresaId: contexto.empresaId,
+    }),
+  );
 
-  if (error) {
+  if (!excluiu) {
     return { error: "Não foi possível excluir o custo. Tente novamente." };
   }
 

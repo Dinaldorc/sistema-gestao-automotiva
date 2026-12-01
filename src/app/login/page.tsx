@@ -1,6 +1,7 @@
-import Link from "next/link";
+import { redirect } from "next/navigation";
 import { Car } from "lucide-react";
 import { LoginForm } from "@/components/auth/LoginForm";
+import { buscarSessao, existeAlgumaConta } from "@/lib/sessao";
 
 export default async function LoginPage({
   searchParams,
@@ -8,6 +9,10 @@ export default async function LoginPage({
   searchParams: Promise<{ erro?: string }>;
 }) {
   const { erro } = await searchParams;
+
+  const usuario = await buscarSessao();
+  if (usuario?.ativo) redirect("/");
+  if (!existeAlgumaConta()) redirect("/cadastro");
 
   return (
     <main className="flex min-h-screen w-full flex-1 items-center justify-center p-6">
@@ -28,11 +33,8 @@ export default async function LoginPage({
 
         <LoginForm />
 
-        <p className="mt-4 text-center text-sm text-muted">
-          Não tem conta?{" "}
-          <Link href="/cadastro" className="text-accent hover:underline">
-            Criar conta
-          </Link>
+        <p className="mt-4 text-center text-xs text-muted">
+          Não tem conta? Peça ao administrador da sua revendedora.
         </p>
       </div>
     </main>

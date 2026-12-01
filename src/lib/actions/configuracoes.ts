@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { empresaDoUsuarioAtual } from "@/lib/actions/empresa";
+import { executar, tentar } from "@/lib/db";
 
 export interface ConfigFormState {
   error: string | null;
@@ -18,12 +19,11 @@ export async function atualizarMeuPerfil(
   const nome = String(formData.get("nome") ?? "").trim();
   if (!nome) return { error: "Nome é obrigatório.", success: false };
 
-  const { error } = await contexto.supabase
-    .from("usuarios")
-    .update({ nome })
-    .eq("id", contexto.usuarioId);
+  const salvou = tentar(() =>
+    executar("update usuarios set nome = :nome where id = :id", { nome, id: contexto.usuarioId }),
+  );
 
-  if (error) {
+  if (!salvou) {
     return { error: "Não foi possível atualizar seu perfil. Tente novamente.", success: false };
   }
 
@@ -49,12 +49,11 @@ export async function atualizarEmpresa(
   const nome = String(formData.get("nome") ?? "").trim();
   if (!nome) return { error: "Nome é obrigatório.", success: false };
 
-  const { error } = await contexto.supabase
-    .from("empresas")
-    .update({ nome })
-    .eq("id", contexto.empresaId);
+  const salvou = tentar(() =>
+    executar("update empresas set nome = :nome where id = :id", { nome, id: contexto.empresaId }),
+  );
 
-  if (error) {
+  if (!salvou) {
     return { error: "Não foi possível atualizar a revendedora. Tente novamente.", success: false };
   }
 

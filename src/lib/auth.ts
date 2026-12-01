@@ -1,40 +1,13 @@
-import { createClient } from "@/lib/supabase/server";
+import { consultarUm } from "@/lib/db";
+import { exigirUsuario, type UsuarioSessao } from "@/lib/sessao";
 
-export async function getUsuarioAtual() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return null;
-
-  const { data: perfil } = await supabase
-    .from("usuarios")
-    .select("id, nome, papel, ativo")
-    .eq("id", user.id)
-    .single();
-
-  return perfil;
+export async function getUsuarioAtual(): Promise<UsuarioSessao> {
+  return exigirUsuario();
 }
 
-export async function getEmpresaAtual() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return null;
-
-  const { data: perfil } = await supabase
-    .from("usuarios")
-    .select("empresa_id")
-    .eq("id", user.id)
-    .single();
-  if (!perfil) return null;
-
-  const { data: empresa } = await supabase
-    .from("empresas")
-    .select("id, nome")
-    .eq("id", perfil.empresa_id)
-    .single();
-
-  return empresa;
+export async function getEmpresaAtual(): Promise<{ nome: string } | null> {
+  const { empresaId } = await exigirUsuario();
+  return consultarUm<{ nome: string }>("select nome from empresas where id = :empresaId", {
+    empresaId,
+  });
 }

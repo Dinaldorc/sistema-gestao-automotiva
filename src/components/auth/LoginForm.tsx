@@ -1,36 +1,24 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
+import { useState, useTransition, type FormEvent } from "react";
+import { entrar } from "@/lib/actions/autenticacao";
 
 export function LoginForm() {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
   const [erro, setErro] = useState<string | null>(null);
-  const [carregando, setCarregando] = useState(false);
+  const [carregando, startTransition] = useTransition();
 
-  async function handleSubmit(event: FormEvent) {
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setErro(null);
-    setCarregando(true);
+    const formData = new FormData(event.currentTarget);
 
-    const supabase = createClient();
-    const { error } = await supabase.auth.signInWithPassword({
-      email,
-      password: senha,
+    // Quando dá certo, a própria action redireciona para o dashboard.
+    startTransition(async () => {
+      const result = await entrar(formData);
+      if (result?.error) setErro(result.error);
     });
-
-    setCarregando(false);
-
-    if (error) {
-      setErro("E-mail ou senha inválidos.");
-      return;
-    }
-
-    router.push("/");
-    router.refresh();
   }
 
   return (
@@ -41,6 +29,8 @@ export function LoginForm() {
         </label>
         <input
           id="email"
+          name="email"
+          autoComplete="username"
           type="email"
           required
           value={email}
@@ -56,6 +46,8 @@ export function LoginForm() {
         </label>
         <input
           id="senha"
+          name="senha"
+          autoComplete="current-password"
           type="password"
           required
           value={senha}

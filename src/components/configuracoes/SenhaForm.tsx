@@ -1,16 +1,16 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
-import { createClient } from "@/lib/supabase/client";
+import { useState, useTransition, type FormEvent } from "react";
+import { trocarMinhaSenha } from "@/lib/actions/autenticacao";
 
 export function SenhaForm() {
   const [senha, setSenha] = useState("");
   const [confirmacao, setConfirmacao] = useState("");
   const [erro, setErro] = useState<string | null>(null);
   const [sucesso, setSucesso] = useState(false);
-  const [carregando, setCarregando] = useState(false);
+  const [carregando, startTransition] = useTransition();
 
-  async function handleSubmit(event: FormEvent) {
+  function handleSubmit(event: FormEvent) {
     event.preventDefault();
     setErro(null);
     setSucesso(false);
@@ -20,19 +20,20 @@ export function SenhaForm() {
       return;
     }
 
-    setCarregando(true);
-    const supabase = createClient();
-    const { error } = await supabase.auth.updateUser({ password: senha });
-    setCarregando(false);
+    const formData = new FormData();
+    formData.set("senha", senha);
 
-    if (error) {
-      setErro("Não foi possível trocar a senha. Tente novamente.");
-      return;
-    }
+    startTransition(async () => {
+      const result = await trocarMinhaSenha(formData);
+      if (result.error) {
+        setErro(result.error);
+        return;
+      }
 
-    setSenha("");
-    setConfirmacao("");
-    setSucesso(true);
+      setSenha("");
+      setConfirmacao("");
+      setSucesso(true);
+    });
   }
 
   return (

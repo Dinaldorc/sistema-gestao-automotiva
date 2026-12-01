@@ -1,7 +1,9 @@
 "use server";
 
+import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { empresaDoUsuarioAtual } from "@/lib/actions/empresa";
+import { consultarUm, emCentavos, executar, tentar } from "@/lib/db";
 import type { OrigemVeiculo, StatusVeiculo } from "@/types";
 
 const STATUS_VALIDOS: StatusVeiculo[] = ["disponivel", "vendido", "reservado", "manutencao"];
@@ -73,26 +75,24 @@ function parseVeiculoForm(formData: FormData): { data: DadosVeiculo } | { error:
       marca,
       modelo,
       ano,
-      valor,
+      valor: emCentavos(valor),
       combustivel: combustivel || null,
       cambio: cambio || null,
       status: status as StatusVeiculo,
       fornecedor_id: fornecedorId,
       origem: origem as OrigemVeiculo,
-      custo_aquisicao: custo,
+      custo_aquisicao: emCentavos(custo),
       data_aquisicao: dataAquisicao,
     },
   };
 }
 
-async function fornecedorPertenceAEmpresa(contexto: Contexto, fornecedorId: string) {
-  const { data } = await contexto.supabase
-    .from("fornecedores")
-    .select("id")
-    .eq("id", fornecedorId)
-    .eq("empresa_id", contexto.empresaId)
-    .maybeSingle();
-  return data !== null;
+function fornecedorPertenceAEmpresa(contexto: Contexto, fornecedorId: string): boolean {
+  const fornecedor = consultarUm(
+    "select id from fornecedores where id = :fornecedorId and empresa_id = :empresaId",
+    { fornecedorId, empresaId: contexto.empresaId },
+  );
+  return fornecedor !== null;
 }
 
 export async function criarVeiculo(
@@ -105,16 +105,19 @@ export async function criarVeiculo(
   const parsed = parseVeiculoForm(formData);
   if ("error" in parsed) return { error: parsed.error, success: false };
 
-  if (!(await fornecedorPertenceAEmpresa(contexto, parsed.data.fornecedor_id))) {
+  if (!fornecedorPertenceAEmpresa(contexto, parsed.data.fornecedor_id)) {
     return { error: "Fornecedor não encontrado.", success: false };
   }
 
-  const { error } = await contexto.supabase.from("veiculos").insert({
-    empresa_id: contexto.empresaId,
-    ...parsed.data,
-  });
+  const salvou = tentar(() =>
+    executar(
+      `insert into veiculos (id, empresa_id, marca, modelo, ano, valor, combustivel, cambio, status, fornecedor_id, origem, custo_aquisicao, data_aquisicao)
+       values (:id, :empresa_id, :marca, :modelo, :ano, :valor, :combustivel, :cambio, :status, :fornecedor_id, :origem, :custo_aquisicao, :data_aquisicao)`,
+      { id: randomUUID(), empresa_id: contexto.empresaId, ...parsed.data },
+    ),
+  );
 
-  if (error) {
+  if (!salvou) {
     return { error: "Não foi possível salvar o veículo. Tente novamente.", success: false };
   }
 
@@ -136,17 +139,30 @@ export async function atualizarVeiculo(
   const parsed = parseVeiculoForm(formData);
   if ("error" in parsed) return { error: parsed.error, success: false };
 
-  if (!(await fornecedorPertenceAEmpresa(contexto, parsed.data.fornecedor_id))) {
+  if (!fornecedorPertenceAEmpresa(contexto, parsed.data.fornecedor_id)) {
     return { error: "Fornecedor não encontrado.", success: false };
   }
 
-  const { error } = await contexto.supabase
-    .from("veiculos")
-    .update(parsed.data)
-    .eq("id", id)
-    .eq("empresa_id", contexto.empresaId);
+  const salvou = tentar(() =>
+    executar(
+      `update veiculos
+       set marca = :marca,
+           modelo = :modelo,
+           ano = :ano,
+           valor = :valor,
+           combustivel = :combustivel,
+           cambio = :cambio,
+           status = :status,
+           fornecedor_id = :fornecedor_id,
+           origem = :origem,
+           custo_aquisicao = :custo_aquisicao,
+           data_aquisicao = :data_aquisicao
+       where id = :id and empresa_id = :empresa_id`,
+      { id, empresa_id: contexto.empresaId, ...parsed.data },
+    ),
+  );
 
-  if (error) {
+  if (!salvou) {
     return { error: "Não foi possível atualizar o veículo. Tente novamente.", success: false };
   }
 
@@ -159,13 +175,14 @@ export async function excluirVeiculo(id: string): Promise<{ error: string | null
   const contexto = await empresaDoUsuarioAtual();
   if (!contexto.ok) return { error: contexto.error };
 
-  const { error } = await contexto.supabase
-    .from("veiculos")
-    .delete()
-    .eq("id", id)
-    .eq("empresa_id", contexto.empresaId);
+  const excluiu = tentar(() =>
+    executar("delete from veiculos where id = :id and empresa_id = :empresaId", {
+      id,
+      empresaId: contexto.empresaId,
+    }),
+  );
 
-  if (error) {
+  if (!excluiu) {
     return { error: "Não foi possível excluir o veículo. Ele pode já estar vinculado a uma venda." };
   }
 

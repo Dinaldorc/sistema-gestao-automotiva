@@ -1,7 +1,9 @@
 "use server";
 
+import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { empresaDoUsuarioAtual } from "@/lib/actions/empresa";
+import { consultar, consultarUm, emCentavos, executar, tentar } from "@/lib/db";
 import type { StatusParcela } from "@/types";
 
 const STATUS_VALIDOS: StatusParcela[] = ["paga", "em_aberto", "atrasada"];
@@ -34,32 +36,37 @@ function parseParcelaForm(formData: FormData): { data: DadosParcela } | { error:
   }
   if (!STATUS_VALIDOS.includes(status as StatusParcela)) return { error: "Status inválido." };
 
-  return { data: { venda_id: vendaId, valor, vencimento, status: status as StatusParcela } };
+  return {
+    data: {
+      venda_id: vendaId,
+      valor: emCentavos(valor),
+      vencimento,
+      status: status as StatusParcela,
+    },
+  };
 }
 
-async function saldoDisponivel(
+function saldoDisponivel(
   contexto: Contexto,
   vendaId: string,
   parcelaIgnorada: string | null,
-): Promise<string | { valorVenda: number; jaParcelado: number }> {
-  const { data: venda } = await contexto.supabase
-    .from("vendas")
-    .select("valor")
-    .eq("id", vendaId)
-    .eq("empresa_id", contexto.empresaId)
-    .maybeSingle();
+): string | { valorVenda: number; jaParcelado: number } {
+  const { empresaId } = contexto;
+  const venda = consultarUm<{ valor: number }>(
+    "select valor from vendas where id = :vendaId and empresa_id = :empresaId",
+    { vendaId, empresaId },
+  );
   if (!venda) return "Venda não encontrada.";
 
-  let query = contexto.supabase
-    .from("parcelas")
-    .select("valor")
-    .eq("venda_id", vendaId)
-    .eq("empresa_id", contexto.empresaId);
-  if (parcelaIgnorada) query = query.neq("id", parcelaIgnorada);
-  const { data: outras } = await query;
+  // "is not" (e não "<>") para também funcionar quando parcelaIgnorada é null.
+  const outras = consultar<{ valor: number }>(
+    `select valor from parcelas
+     where venda_id = :vendaId and empresa_id = :empresaId and id is not :parcelaIgnorada`,
+    { vendaId, empresaId, parcelaIgnorada },
+  );
 
-  const jaParcelado = (outras ?? []).reduce((soma, p) => soma + Number(p.valor), 0);
-  return { valorVenda: Number(venda.valor), jaParcelado };
+  const jaParcelado = outras.reduce((soma, p) => soma + p.valor, 0);
+  return { valorVenda: venda.valor, jaParcelado };
 }
 
 export async function criarParcela(
@@ -72,7 +79,7 @@ export async function criarParcela(
   const parsed = parseParcelaForm(formData);
   if ("error" in parsed) return { error: parsed.error, success: false };
 
-  const saldo = await saldoDisponivel(contexto, parsed.data.venda_id, null);
+  const saldo = saldoDisponivel(contexto, parsed.data.venda_id, null);
   if (typeof saldo === "string") return { error: saldo, success: false };
   if (saldo.jaParcelado + parsed.data.valor > saldo.valorVenda + TOLERANCIA) {
     const restante = Math.max(0, saldo.valorVenda - saldo.jaParcelado);
@@ -82,12 +89,15 @@ export async function criarParcela(
     };
   }
 
-  const { error } = await contexto.supabase.from("parcelas").insert({
-    empresa_id: contexto.empresaId,
-    ...parsed.data,
-  });
+  const salvou = tentar(() =>
+    executar(
+      `insert into parcelas (id, empresa_id, venda_id, valor, vencimento, status)
+       values (:id, :empresa_id, :venda_id, :valor, :vencimento, :status)`,
+      { id: randomUUID(), empresa_id: contexto.empresaId, ...parsed.data },
+    ),
+  );
 
-  if (error) {
+  if (!salvou) {
     return { error: "Não foi possível salvar a parcela. Tente novamente.", success: false };
   }
 
@@ -109,7 +119,7 @@ export async function atualizarParcela(
   const parsed = parseParcelaForm(formData);
   if ("error" in parsed) return { error: parsed.error, success: false };
 
-  const saldo = await saldoDisponivel(contexto, parsed.data.venda_id, id);
+  const saldo = saldoDisponivel(contexto, parsed.data.venda_id, id);
   if (typeof saldo === "string") return { error: saldo, success: false };
   if (saldo.jaParcelado + parsed.data.valor > saldo.valorVenda + TOLERANCIA) {
     const restante = Math.max(0, saldo.valorVenda - saldo.jaParcelado);
@@ -119,13 +129,19 @@ export async function atualizarParcela(
     };
   }
 
-  const { error } = await contexto.supabase
-    .from("parcelas")
-    .update(parsed.data)
-    .eq("id", id)
-    .eq("empresa_id", contexto.empresaId);
+  const salvou = tentar(() =>
+    executar(
+      `update parcelas
+       set venda_id = :venda_id,
+           valor = :valor,
+           vencimento = :vencimento,
+           status = :status
+       where id = :id and empresa_id = :empresa_id`,
+      { id, empresa_id: contexto.empresaId, ...parsed.data },
+    ),
+  );
 
-  if (error) {
+  if (!salvou) {
     return { error: "Não foi possível atualizar a parcela. Tente novamente.", success: false };
   }
 
@@ -138,13 +154,14 @@ export async function marcarParcelaComoPaga(id: string): Promise<{ error: string
   const contexto = await empresaDoUsuarioAtual();
   if (!contexto.ok) return { error: contexto.error };
 
-  const { error } = await contexto.supabase
-    .from("parcelas")
-    .update({ status: "paga" })
-    .eq("id", id)
-    .eq("empresa_id", contexto.empresaId);
+  const salvou = tentar(() =>
+    executar("update parcelas set status = 'paga' where id = :id and empresa_id = :empresaId", {
+      id,
+      empresaId: contexto.empresaId,
+    }),
+  );
 
-  if (error) {
+  if (!salvou) {
     return { error: "Não foi possível marcar a parcela como paga." };
   }
 
@@ -157,13 +174,14 @@ export async function excluirParcela(id: string): Promise<{ error: string | null
   const contexto = await empresaDoUsuarioAtual();
   if (!contexto.ok) return { error: contexto.error };
 
-  const { error } = await contexto.supabase
-    .from("parcelas")
-    .delete()
-    .eq("id", id)
-    .eq("empresa_id", contexto.empresaId);
+  const excluiu = tentar(() =>
+    executar("delete from parcelas where id = :id and empresa_id = :empresaId", {
+      id,
+      empresaId: contexto.empresaId,
+    }),
+  );
 
-  if (error) {
+  if (!excluiu) {
     return { error: "Não foi possível excluir a parcela. Tente novamente." };
   }
 
