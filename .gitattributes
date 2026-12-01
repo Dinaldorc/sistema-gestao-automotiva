@@ -1,0 +1,3 @@
+# O CMD do Windows exige CRLF nos .bat. Com "-text" o Git guarda o arquivo
+# exatamente assim, e o ZIP baixado do GitHub também vem certo.
+*.bat -text
